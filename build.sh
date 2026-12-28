@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 
 APP_NAME="Kerno"
 APP_BUNDLE="dist/${APP_NAME}.app"
-DMG_PATH="dist/${APP_NAME}.dmg"
+VERSION="$(plutil -extract CFBundleShortVersionString raw Info.plist)"
 SIGN_IDENTITY="${SIGN_IDENTITY:-Kerno Local Signing}"
 LOGIN_KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
 SDK_PATH="$(xcrun --show-sdk-path)"
@@ -72,95 +72,71 @@ if otool -L "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}" | grep -E "^\t" | grep -v
 fi
 
 echo "==> Code signing..."
-if security find-identity -p codesigning "$LOGIN_KEYCHAIN" 2>/dev/null | grep -q "$SIGN_IDENTITY"; then
-    codesign --force --deep --keychain "$LOGIN_KEYCHAIN" --entitlements Entitlements.plist --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
-else
-    echo "Signing identity '${SIGN_IDENTITY}' not found in login keychain, using ad-hoc signing."
-    codesign --force --deep --entitlements Entitlements.plist --sign - "$APP_BUNDLE"
-fi
+sign_app() {
+    if security find-identity -p codesigning "$LOGIN_KEYCHAIN" 2>/dev/null | grep -q "$SIGN_IDENTITY"; then
+        codesign --force --deep --keychain "$LOGIN_KEYCHAIN" --entitlements Entitlements.plist --sign "$SIGN_IDENTITY" "$1"
+    else
+        echo "Signing identity '${SIGN_IDENTITY}' not found in login keychain, using ad-hoc signing."
+        codesign --force --deep --entitlements Entitlements.plist --sign - "$1"
+    fi
+}
+sign_app "$APP_BUNDLE"
 
 codesign --verify --deep --strict "$APP_BUNDLE"
 echo "==> Build & verification succeeded: ${APP_BUNDLE}"
 du -sh "${APP_BUNDLE}" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
 
-if [[ "$DO_DMG" -eq 1 ]]; then
-    echo "==> Packaging compressed installer ${DMG_PATH}..."
-    STAGING_DIR="$(mktemp -d)"
-    RW_DMG="dist/${APP_NAME}-rw.dmg"
+# One disk image per Mac type, each with only the code that Mac needs.
+make_dmg() {
+    local arch="$1" label="$2"
+    local dmg="dist/${APP_NAME}-${VERSION}-${label}.dmg"
+    local rw="build/${APP_NAME}-${arch}-rw.dmg"
+    local stage="build/dmg-stage-${arch}"
+    echo "==> Packaging ${dmg}..."
+    rm -rf "$stage" "$rw" "$dmg"
+    mkdir -p "$stage/.background"
+    cp -R "$APP_BUNDLE" "$stage/${APP_NAME}.app"
+    lipo "$APP_BUNDLE/Contents/MacOS/${APP_NAME}" -thin "$arch" -output "$stage/${APP_NAME}.app/Contents/MacOS/${APP_NAME}"
+    sign_app "$stage/${APP_NAME}.app"
+    ln -s /Applications "$stage/Applications"
+    cp build/dmg-bg.tiff "$stage/.background/background.tiff"
+    cp Resources/AppIcon.icns "$stage/.VolumeIcon.icns"
+
+    hdiutil create -ov -fs HFS+ -format UDRW -volname "$APP_NAME" -srcfolder "$stage" -size 48m "$rw" >/dev/null
+    MOUNT_DIR="$(hdiutil attach -readwrite -noverify -noautoopen "$rw" | awk -F'\t' '/\/Volumes\// {print $NF; exit}')"
+    test -n "$MOUNT_DIR"
+    SetFile -a C "$MOUNT_DIR"
+    SetFile -a V "$MOUNT_DIR/.background"
+    chflags hidden "$MOUNT_DIR/.background" "$MOUNT_DIR/.VolumeIcon.icns" || true
+    # Finder layout and background, written directly (no Finder automation needed)
+    build/.venv/bin/python scripts/make-dmg-dsstore.py "$MOUNT_DIR" "${APP_NAME}.app"
+    chflags hidden "$MOUNT_DIR/.DS_Store" || true
+    sync
+    sleep 1
+    hdiutil detach "$MOUNT_DIR" >/dev/null
     MOUNT_DIR=""
-    cleanup_dmg() {
-        if [[ -n "$MOUNT_DIR" && -d "$MOUNT_DIR" ]]; then
-            hdiutil detach "$MOUNT_DIR" -force >/dev/null 2>&1 || true
-        fi
-        rm -rf "$STAGING_DIR" "$RW_DMG"
-    }
-    trap cleanup_dmg EXIT
 
-    cp -R "$APP_BUNDLE" "${STAGING_DIR}/${APP_NAME}.app"
-    ln -s /Applications "${STAGING_DIR}/Applications"
-    cp Resources/AppIcon.icns "${STAGING_DIR}/.VolumeIcon.icns"
+    hdiutil convert "$rw" -format UDZO -imagekey zlib-level=9 -ov -o "$dmg" >/dev/null
+    hdiutil verify "$dmg" >/dev/null
+    rm -rf "$stage" "$rw"
+    ls -lh "$dmg"
+    shasum -a 256 "$dmg"
+}
 
-    rm -f "$RW_DMG" "$DMG_PATH"
-    hdiutil create \
-        -srcfolder "$STAGING_DIR" \
-        -volname "$APP_NAME" \
-        -fs HFS+ \
-        -format UDRW \
-        -ov "$RW_DMG" >/dev/null
-
-    MOUNT_OUTPUT="$(hdiutil attach -readwrite -noverify -noautoopen "$RW_DMG")"
-    MOUNT_DIR="$(echo "$MOUNT_OUTPUT" | awk -F'\t' '/\/Volumes\// {print $NF; exit}')"
-    if [[ -n "$MOUNT_DIR" && -d "$MOUNT_DIR" ]]; then
-        if command -v SetFile >/dev/null 2>&1; then
-            SetFile -a C "$MOUNT_DIR" 2>/dev/null || true
-            SetFile -a V "${MOUNT_DIR}/.VolumeIcon.icns" 2>/dev/null || true
-        fi
-        # Configure clean Finder window layout (best-effort; never fails headless builds)
-        osascript <<EOF >/dev/null 2>&1 || true
-tell application "Finder"
-    tell disk "${APP_NAME}"
-        open
-        set current view of container window to icon view
-        set toolbar visible of container window to false
-        set statusbar visible of container window to false
-        set the bounds of container window to {260, 180, 820, 520}
-        set viewOptions to the icon view options of container window
-        set arrangement of viewOptions to not arranged
-        set icon size of viewOptions to 108
-        set position of item "${APP_NAME}.app" of container window to {155, 165}
-        set position of item "Applications" of container window to {405, 165}
-        close
-        open
-        update without registering applications
-        delay 0.5
-        close
-    end tell
-end tell
-EOF
-        sync
-        hdiutil detach "$MOUNT_DIR" -quiet || hdiutil detach "$MOUNT_DIR" -force -quiet
-        MOUNT_DIR=""
+if [[ "$DO_DMG" -eq 1 ]]; then
+    MOUNT_DIR=""
+    trap '[[ -z "$MOUNT_DIR" ]] || hdiutil detach "$MOUNT_DIR" -force >/dev/null 2>&1 || true' EXIT
+    mkdir -p build
+    xcrun swiftc -O scripts/make-dmg-bg.swift -o build/make-dmg-bg
+    ./build/make-dmg-bg "$APP_NAME" build
+    tiffutil -cathidpicheck build/dmg-bg-1x.png build/dmg-bg-2x.png -out build/dmg-bg.tiff
+    if [ ! -x build/.venv/bin/python ]; then
+        python3 -m venv build/.venv
+        build/.venv/bin/pip install --quiet ds-store==1.3.1 mac-alias==2.2.2
     fi
-
-    hdiutil convert "$RW_DMG" \
-        -format UDZO \
-        -imagekey zlib-level=9 \
-        -o "$DMG_PATH" >/dev/null
-    rm -f "$RW_DMG"
-
-    echo "==> Verifying ${DMG_PATH} integrity & signature inside mounted image..."
-    hdiutil verify "$DMG_PATH" >/dev/null
-    VERIFY_OUT="$(hdiutil attach -readonly -nobrowse "$DMG_PATH")"
-    VERIFY_MNT="$(echo "$VERIFY_OUT" | awk -F'\t' '/\/Volumes\// {print $NF; exit}')"
-    codesign --verify --deep --strict "${VERIFY_MNT}/${APP_NAME}.app"
-    test -L "${VERIFY_MNT}/Applications"
-    hdiutil detach "$VERIFY_MNT" -quiet
-    trap - EXIT
-    rm -rf "$STAGING_DIR"
-
-    echo "==> Verified installer ready: ${DMG_PATH}"
-    ls -lh "$DMG_PATH"
-    shasum -a 256 "$DMG_PATH"
+    ARCHS="$(lipo -archs "$APP_BUNDLE/Contents/MacOS/${APP_NAME}")"
+    if [[ " $ARCHS " == *" arm64 "* ]]; then make_dmg arm64 Apple-Silicon; fi
+    if [[ " $ARCHS " == *" x86_64 "* ]]; then make_dmg x86_64 Intel; fi
 fi
 
 if [[ "$DO_INSTALL" -eq 1 ]]; then
