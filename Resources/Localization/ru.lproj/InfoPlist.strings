@@ -1,0 +1,5 @@
+NSAudioCaptureUsageDescription = "Kerno регулирует громкость отдельных приложений в микшере.";
+NSDownloadsFolderUsageDescription = "Kerno проверяет папку Загрузки при очистке временных файлов и скриншотов.";
+NSDesktopFolderUsageDescription = "Kerno проверяет Рабочий стол при поиске забытых скриншотов для очистки.";
+NSDocumentsFolderUsageDescription = "Kerno использует доступ к документам только для выбранной пользователем очистки.";
+NSAppleEventsUsageDescription = "Kerno использует системные события для вставки из буфера обмена и перемещения файлов в Корзину.";

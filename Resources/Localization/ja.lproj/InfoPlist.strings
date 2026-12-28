@@ -1,0 +1,5 @@
+NSAudioCaptureUsageDescription = "Kernoはミキサーでアプリごとの音量を調整します。";
+NSDownloadsFolderUsageDescription = "一時ファイルやスクリーンショットをクリーンアップする際に、Kernoが“ダウンロード”フォルダを確認します。";
+NSDesktopFolderUsageDescription = "不要なスクリーンショットを探すため、Kernoがデスクトップを確認します。";
+NSDocumentsFolderUsageDescription = "Kernoは、選択したクリーンアップのためにのみ書類フォルダにアクセスします。";
+NSAppleEventsUsageDescription = "Kernoは、クリップボードからのペーストとファイルをゴミ箱に入れるためにシステムイベントを使用します。";

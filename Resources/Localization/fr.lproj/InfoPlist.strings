@@ -1,0 +1,5 @@
+NSAudioCaptureUsageDescription = "Kerno règle le volume de chaque app dans l’onglet Mixage.";
+NSDownloadsFolderUsageDescription = "Kerno vérifie le dossier Téléchargements lors du nettoyage des fichiers temporaires et des captures d’écran.";
+NSDesktopFolderUsageDescription = "Kerno recherche sur le Bureau les captures d’écran oubliées à nettoyer.";
+NSDocumentsFolderUsageDescription = "Kerno accède aux documents uniquement pour le nettoyage que vous choisissez.";
+NSAppleEventsUsageDescription = "Kerno utilise les événements système pour coller depuis le presse-papiers et placer des fichiers dans la corbeille.";

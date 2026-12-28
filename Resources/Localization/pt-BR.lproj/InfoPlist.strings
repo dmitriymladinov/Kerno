@@ -1,0 +1,5 @@
+NSAudioCaptureUsageDescription = "O Kerno ajusta o volume de cada app no mixer.";
+NSDownloadsFolderUsageDescription = "O Kerno verifica a pasta Downloads ao limpar arquivos temporários e capturas de tela.";
+NSDesktopFolderUsageDescription = "O Kerno procura na Mesa capturas de tela esquecidas para limpar.";
+NSDocumentsFolderUsageDescription = "O Kerno acessa Documentos apenas para a limpeza que você escolher.";
+NSAppleEventsUsageDescription = "O Kerno usa eventos do sistema para colar da Área de Transferência e mover arquivos para o Lixo.";

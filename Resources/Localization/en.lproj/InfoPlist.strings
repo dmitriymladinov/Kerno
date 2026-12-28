@@ -1,0 +1,5 @@
+NSAudioCaptureUsageDescription = "Kerno regulates the volume of individual apps in the mixer.";
+NSDownloadsFolderUsageDescription = "Kerno checks the Downloads folder when cleaning up temporary files and screenshots.";
+NSDesktopFolderUsageDescription = "Kerno checks the Desktop for forgotten screenshots to clean up.";
+NSDocumentsFolderUsageDescription = "Kerno uses access to Documents only for the cleanup you choose.";
+NSAppleEventsUsageDescription = "Kerno uses system events to paste from the clipboard and move files to the Trash.";

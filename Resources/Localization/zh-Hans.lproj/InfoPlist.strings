@@ -1,0 +1,5 @@
+NSAudioCaptureUsageDescription = "Kerno 通过混音器调节各个 App 的音量。";
+NSDownloadsFolderUsageDescription = "Kerno 在清理临时文件和截屏时会检查“下载”文件夹。";
+NSDesktopFolderUsageDescription = "Kerno 会检查桌面，查找可清理的旧截屏。";
+NSDocumentsFolderUsageDescription = "Kerno 仅在您选择清理时访问“文稿”文件夹。";
+NSAppleEventsUsageDescription = "Kerno 使用系统事件从剪贴板粘贴内容以及将文件移到废纸篓。";

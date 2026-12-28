@@ -1,0 +1,5 @@
+NSAudioCaptureUsageDescription = "Kerno ajusta el volumen de cada app en el mezclador.";
+NSDownloadsFolderUsageDescription = "Kerno revisa la carpeta Descargas al limpiar archivos temporales y capturas de pantalla.";
+NSDesktopFolderUsageDescription = "Kerno busca en el Escritorio capturas de pantalla olvidadas para limpiarlas.";
+NSDocumentsFolderUsageDescription = "Kerno accede a Documentos solo para la limpieza que elijas.";
+NSAppleEventsUsageDescription = "Kerno usa eventos del sistema para pegar desde el portapapeles y mover archivos a la Papelera.";

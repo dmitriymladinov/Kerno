@@ -1,0 +1,5 @@
+NSAudioCaptureUsageDescription = "Kerno मिक्सर में हर ऐप का वॉल्यूम नियंत्रित करता है।";
+NSDownloadsFolderUsageDescription = "अस्थायी फ़ाइलें और स्क्रीनशॉट साफ़ करते समय Kerno डाउनलोड फ़ोल्डर जाँचता है।";
+NSDesktopFolderUsageDescription = "Kerno सफ़ाई के लिए डेस्कटॉप पर भूले हुए स्क्रीनशॉट खोजता है।";
+NSDocumentsFolderUsageDescription = "Kerno दस्तावेज़ों का ऐक्सेस केवल आपकी चुनी हुई सफ़ाई के लिए इस्तेमाल करता है।";
+NSAppleEventsUsageDescription = "Kerno क्लिपबोर्ड से पेस्ट करने और फ़ाइलें ट्रैश में भेजने के लिए सिस्टम इवेंट का इस्तेमाल करता है।";

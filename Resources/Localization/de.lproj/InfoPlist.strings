@@ -1,0 +1,5 @@
+NSAudioCaptureUsageDescription = "Kerno regelt im Mixer die Lautstärke einzelner Apps.";
+NSDownloadsFolderUsageDescription = "Kerno prüft den Ordner „Downloads“ beim Aufräumen temporärer Dateien und Bildschirmfotos.";
+NSDesktopFolderUsageDescription = "Kerno sucht auf dem Schreibtisch nach vergessenen Bildschirmfotos zum Aufräumen.";
+NSDocumentsFolderUsageDescription = "Kerno greift nur für die von dir gewählte Bereinigung auf „Dokumente“ zu.";
+NSAppleEventsUsageDescription = "Kerno verwendet Systemereignisse, um aus der Zwischenablage einzusetzen und Dateien in den Papierkorb zu legen.";
