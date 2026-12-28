@@ -22,17 +22,47 @@ Open the DMG, drag **Kerno** to **Applications**, and launch it. Launch at Login
 
 ## Screenshots
 
+Click the Kerno icon in the menu bar to open the main window, then switch between its five tabs at the top. The buttons at the bottom are the same on every tab. From left to right: keep the Mac awake, keep it awake with the lid closed, launch at login, and quit.
+
+### System
+
+See how busy your Mac is right now: processor, graphics, memory, and temperature. The apps that use the most are listed too, so you can quickly find what is slowing things down.
+
 ![System: CPU, GPU, memory, and temperature](docs/screenshots/01-system.jpg)
+
+### Sound
+
+Set the speaker and microphone volume, or mute them with one click. Each app that plays sound gets its own slider, so you can turn music down without touching a call.
 
 ![Sound: output, microphone, and app volumes](docs/screenshots/02-sound.jpg)
 
+### Translator
+
+Type or paste text and get the translation below. The language is detected automatically, and after a one-time download it all works without internet.
+
 ![Offline translator](docs/screenshots/03-translator.jpg)
+
+### Disk
+
+Check how much space is left, how fast the drive is working, and whether it is healthy. **Disk Cleanup** helps you remove caches, logs, and Trash.
 
 ![Disk: space, activity, drive details, and cleanup](docs/screenshots/04-disk.jpg)
 
+### Settings
+
+Turn the quick panel on or off, hold <kbd>⌘</kbd> and drag its buttons to reorder them, and click a keyboard shortcut to change it.
+
 ![Settings: quick panel and keyboard shortcuts](docs/screenshots/05-settings.jpg)
 
+### Clipboard history
+
+Find the text, links, images, and files you copied earlier. Press <kbd>⌘</kbd><kbd>B</kbd> and click an item to paste it. The preview on the right lets you pin, translate, share, or delete it.
+
 ![Clipboard history](docs/screenshots/06-clipboard.jpg)
+
+### Quick panel
+
+Press <kbd>⌃</kbd><kbd>⌘</kbd><kbd>B</kbd> to open the main tools on top of any app. From left to right: keyboard and screen cleaning, disk cleanup, app uninstaller, clipboard history, and translator.
 
 ![Quick panel](docs/screenshots/07-quick-panel.jpg)
 
