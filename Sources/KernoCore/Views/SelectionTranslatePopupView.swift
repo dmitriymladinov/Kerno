@@ -294,7 +294,7 @@ public final class SelectionTranslateState: ObservableObject {
         runTranslation()
     }
 
-    /// Hidden shortcut (`Tab`): goes through the languages in use, not through all eleven.
+    /// Hidden shortcut (`Tab`): goes through the languages in use, not through all of them.
     public func cycleTargetLanguage() {
         guard !sourceText.isEmpty else { return }
         let engine = TranslatorEngine.shared
@@ -449,6 +449,7 @@ public struct SelectionTranslatePopupView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
+                            .readingDirection(of: state.targetLanguage.code)
                             .padding(.horizontal, 20)
                             .padding(.vertical, 14)
                     }
@@ -461,6 +462,7 @@ public struct SelectionTranslatePopupView: View {
                         .frame(maxWidth: .infinity, alignment: isMultiLine ? .leading : .center)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
+                        .readingDirection(of: state.targetLanguage.code)
                         .padding(.horizontal, 22)
                         .padding(.vertical, 13)
                 }

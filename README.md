@@ -6,8 +6,8 @@ Kerno is a free, open-source menu bar toolkit for Mac (macOS 14 or later, Apple 
 
 Grab the latest ready-to-use disk image from [Releases](https://github.com/dmitriymladinov/Kerno/releases/latest):
 
-- **Apple silicon (M1, M2, M3, M4, M5):** [Download Kerno-1.0.0-Apple-Silicon.dmg](https://github.com/dmitriymladinov/Kerno/releases/download/v1.0.0/Kerno-1.0.0-Apple-Silicon.dmg)
-- **Intel Mac:** [Download Kerno-1.0.0-Intel.dmg](https://github.com/dmitriymladinov/Kerno/releases/download/v1.0.0/Kerno-1.0.0-Intel.dmg)
+- **Apple silicon (M1, M2, M3, M4, M5):** [Download Kerno-1.1.0-Apple-Silicon.dmg](https://github.com/dmitriymladinov/Kerno/releases/download/v1.1.0/Kerno-1.1.0-Apple-Silicon.dmg)
+- **Intel Mac:** [Download Kerno-1.1.0-Intel.dmg](https://github.com/dmitriymladinov/Kerno/releases/download/v1.1.0/Kerno-1.1.0-Intel.dmg)
 
 Open the DMG, drag **Kerno** to **Applications**, and launch it. Launch at Login can be toggled anytime from the panel.
 
@@ -70,7 +70,7 @@ Press <kbd>⌃</kbd><kbd>⌘</kbd><kbd>B</kbd> to open the main tools on top of 
 
 - **System:** see CPU, GPU, memory, swap, and temperature, with the apps that use the most.
 - **Sound:** set output and microphone volume, plus a separate volume for each app, up to 200%.
-- **Translator:** translate between 11 languages, offline after a one-time download. Select text in any app and press <kbd>⌃</kbd><kbd>⌘</kbd><kbd>T</kbd> to see the translation next to it.
+- **Translator:** translate between 49 languages on Apple silicon (and from Punjabi and Zulu) or 11 on Intel, offline after a one-time download. Select text in any app and press <kbd>⌃</kbd><kbd>⌘</kbd><kbd>T</kbd> to see the translation next to it.
 - **Disk:** check free space, live read and write speed, and drive health, or clean up caches, logs, and Trash.
 - **Clipboard history:** press <kbd>⌘</kbd><kbd>B</kbd>, then click an item to paste it. Hold <kbd>⌘</kbd> to select several items or <kbd>⇧</kbd> to select a range. You can also search, pin, translate, and share items.
 - **Quick panel:** press <kbd>⌃</kbd><kbd>⌘</kbd><kbd>B</kbd> to reach the main tools from anywhere. Change the button order and both shortcuts in Settings, or turn the panel off.

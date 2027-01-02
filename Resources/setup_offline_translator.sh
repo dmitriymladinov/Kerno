@@ -7,6 +7,25 @@ ARCH="$(uname -m)"
 WORKER_SRC="${1:-}"
 mkdir -p "$MODELS"
 
+# Kerno reads lines like PROGRESS:<bytes ready>:<bytes in total> to show how much is left.
+WATCHER=""
+stop_watcher() {
+    if [ -n "$WATCHER" ]; then
+        kill "$WATCHER" 2>/dev/null || true
+        wait "$WATCHER" 2>/dev/null || true
+        WATCHER=""
+    fi
+}
+trap stop_watcher EXIT
+# watch_file <file> <bytes ready before it> <bytes in total>; ends by itself together with this script.
+watch_file() {
+    while kill -0 $$ 2>/dev/null; do
+        echo "PROGRESS:$(( $2 + $(stat -f%z "$1" 2>/dev/null || echo 0) )):$3"
+        sleep 0.5
+    done &
+    WATCHER=$!
+}
+
 if [ -n "$WORKER_SRC" ] && [ -f "$WORKER_SRC" ]; then
     cp "$WORKER_SRC" "$BASE/worker.py"
     chmod +x "$BASE/worker.py"
@@ -33,15 +52,43 @@ if [ "$ARCH" = "arm64" ]; then
 
     echo "STAGE:model"
     "$BASE/mlx-venv/bin/python" - <<'PY'
-import os
-from huggingface_hub import snapshot_download
+import glob, os, threading
+os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+from huggingface_hub import HfApi, snapshot_download
+repo = "mlx-community/translategemma-4b-it-4bit"
 target = os.path.expanduser(
     "~/Library/Application Support/com.kerno.app/offline-translator/models/translategemma_4b_4bit"
 )
-snapshot_download(
-    repo_id="mlx-community/translategemma-4b-it-4bit",
-    local_dir=target,
-)
+# A stopped download never continues its partial files, they would only take up space.
+for path in glob.glob(os.path.join(glob.escape(target), ".cache/huggingface/download/*.incomplete")):
+    os.remove(path)
+
+finished = threading.Event()
+
+def report():
+    try:
+        total = sum(f.size or 0 for f in HfApi().model_info(repo, files_metadata=True).siblings)
+    except Exception:
+        return  # Without the total size Kerno shows the stage only.
+    while total and not finished.wait(0.5):
+        ready = 0
+        for folder, _, names in os.walk(target):
+            for name in names:
+                try:
+                    info = os.stat(os.path.join(folder, name))
+                except OSError:
+                    continue
+                # Space that is reserved but not written yet does not count.
+                ready += min(info.st_size, info.st_blocks * 512)
+        print(f"PROGRESS:{min(ready, total)}:{total}", flush=True)
+
+reporter = threading.Thread(target=report, daemon=True)
+reporter.start()
+try:
+    snapshot_download(repo_id=repo, local_dir=target)
+finally:
+    finished.set()
+    reporter.join(2)
 PY
     test -f "$MODELS/translategemma_4b_4bit/config.json"
     ls "$MODELS/translategemma_4b_4bit/"*.safetensors >/dev/null
@@ -68,12 +115,26 @@ else
 
     echo "STAGE:model"
     # Every language goes through English, so each one needs two small models.
-    for item in en_ru-1_9 ru_en-1_9 en_ro-1_9 ro_en-1_9 en_de-1_3 de_en-1_3 en_es-1_0 es_en-1_9 \
-                en_fr-1_9 fr_en-1_9 en_pb-1_9 pb_en-1_9 en_zh-1_9 zh_en-1_9 en_ja-1_1 ja_en-1_1 \
-                en_ko-1_1 ko_en-1_1 en_hi-1_1 hi_en-1_1; do
+    # Package and its size in bytes.
+    PACKAGES="
+              en_ru-1_9:195746693 ru_en-1_9:156239112 en_ro-1_9:71049078 ro_en-1_9:70545301
+              en_de-1_3:150508297 de_en-1_3:150512831 en_es-1_0:87503191 es_en-1_9:285208831
+              en_fr-1_9:65472327 fr_en-1_9:66585033 en_pb-1_9:66179201 pb_en-1_9:69447841
+              en_zh-1_9:70743021 zh_en-1_9:74481402 en_ja-1_1:120470284 ja_en-1_1:117155716
+              en_ko-1_1:120789009 ko_en-1_1:118852077 en_hi-1_1:106752178 hi_en-1_1:102381771"
+    TOTAL=0
+    for entry in $PACKAGES; do TOTAL=$(( TOTAL + ${entry#*:} )); done
+    READY=0
+    for entry in $PACKAGES; do
+        item="${entry%%:*}"
+        size="${entry#*:}"
         pair="${item%%-*}"
-        if [ -f "$MODELS/$pair/model/model.bin" ]; then continue; fi
+        if [ -f "$MODELS/$pair/model/model.bin" ]; then READY=$(( READY + size )); continue; fi
+        rm -f "$MODELS/$pair.zip"
+        watch_file "$MODELS/$pair.zip" "$READY" "$TOTAL"
         curl -fsSL --retry 3 "https://argos-net.com/v1/translate-$item.argosmodel" -o "$MODELS/$pair.zip"
+        stop_watcher
+        READY=$(( READY + size ))
         "$BASE/venv/bin/python" - "$MODELS/$pair.zip" "$MODELS/$pair" <<'PY'
 import os, shutil, sys, zipfile
 archive, target = sys.argv[1:]

@@ -175,6 +175,43 @@ final class RegressionTests: XCTestCase {
         XCTAssertTrue(OfflineModelFiles.isComplete(at: dir))
     }
 
+    func testModelDownloadProgressLines() {
+        XCTAssertEqual(ModelDownloadProgress.parse("PROGRESS:50:200")?.done, 50)
+        XCTAssertEqual(ModelDownloadProgress.parse("PROGRESS:50:200")?.total, 200)
+        XCTAssertEqual(ModelDownloadProgress.parse("PROGRESS:300:200")?.done, 200)
+        for line in ["STAGE:model", "PROGRESS:1:0", "PROGRESS:-1:5", "PROGRESS:1", "PROGRESS:a:b", "ERROR: no network"] {
+            XCTAssertNil(ModelDownloadProgress.parse(line), line)
+        }
+    }
+
+    func testModelDownloadTimeLeft() throws {
+        var progress = ModelDownloadProgress()
+        XCTAssertNil(progress.secondsLeft)
+        XCTAssertEqual(progress.percent, 0)
+
+        // 10 MB a second out of 2000 MB.
+        for second in 0...4 { progress.add(done: Int64(second) * 10_000_000, total: 2_000_000_000, at: Double(second)) }
+        XCTAssertNil(progress.secondsLeft, "Too early to promise a time")
+        for second in 5...50 { progress.add(done: Int64(second) * 10_000_000, total: 2_000_000_000, at: Double(second)) }
+        XCTAssertEqual(try XCTUnwrap(progress.secondsLeft), 150, accuracy: 0.5)
+        XCTAssertEqual(progress.percent, 25)
+
+        // Smaller numbers never move the bar back, a pause makes the estimate longer.
+        progress.add(done: 1, total: 2_000_000_000, at: 60)
+        XCTAssertEqual(progress.done, 500_000_000)
+        XCTAssertGreaterThan(try XCTUnwrap(progress.secondsLeft), 150)
+
+        // Nothing for more than a minute: no made-up time.
+        for second in 61...125 { progress.add(done: 500_000_000, total: 2_000_000_000, at: Double(second)) }
+        XCTAssertNil(progress.secondsLeft)
+
+        progress.add(done: 1_999_999_999, total: 2_000_000_000, at: 126)
+        XCTAssertEqual(progress.percent, 99)
+        progress.add(done: 2_000_000_000, total: 2_000_000_000, at: 127)
+        XCTAssertEqual(progress.percent, 100)
+        XCTAssertNil(progress.secondsLeft)
+    }
+
     func testTranslationTicketCancels() {
         let ticket = TranslationTicket()
         XCTAssertFalse(ticket.isCancelled)

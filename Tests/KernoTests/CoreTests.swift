@@ -110,8 +110,17 @@ final class CoreTests: XCTestCase {
     // 5. Verify Offline Translator language set, detection, and worker JSON parser
     @MainActor
     func testOfflineTranslatorLanguagesAndLogic() {
-        XCTAssertEqual(Set(TranslationLanguage.targets.map(\.code)), Set(AppStrings.languages + ["ro"]))
-        XCTAssertEqual(TranslationLanguage.sources.map(\.code), ["auto"] + TranslationLanguage.targets.map(\.code))
+        XCTAssertEqual(Set(TranslationLanguage.common.map(\.code)), Set(AppStrings.languages + ["ro"]))
+        #if arch(arm64)
+        XCTAssertEqual(TranslationLanguage.all, TranslationLanguage.common + TranslationLanguage.additional)
+        // The model understands these two but writes nonsense in them.
+        XCTAssertEqual(Set(TranslationLanguage.all).subtracting(TranslationLanguage.targets).map(\.code).sorted(), ["pa", "zu"])
+        #else
+        XCTAssertEqual(TranslationLanguage.targets, TranslationLanguage.common, "Intel has models for these only")
+        #endif
+        XCTAssertEqual(TranslationLanguage.additional.count, 40)
+        XCTAssertEqual(Set((TranslationLanguage.common + TranslationLanguage.additional).map(\.code)).count, 51)
+        XCTAssertEqual(TranslationLanguage.sources.map(\.code), ["auto"] + TranslationLanguage.all.map(\.code))
 
         XCTAssertEqual(TranslatorLogic.detectLanguageCode(for: "Привет, как дела?"), "ru")
         XCTAssertEqual(TranslatorLogic.detectLanguageCode(for: "Bună ziua, mulțumesc!"), "ro")
@@ -159,9 +168,84 @@ final class CoreTests: XCTestCase {
             ("en", ["hello", "test", "ok", "no", "table", "message", "menu", "restaurant", "version 1.0", "Build failed"])
         ]
         for (code, texts) in samples {
-            for text in texts { XCTAssertEqual(TranslatorLogic.detectLanguageCode(for: text), code, text) }
+            for text in texts {
+                for languages in [TranslationLanguage.common, TranslationLanguage.common + TranslationLanguage.additional] {
+                    XCTAssertEqual(TranslatorLogic.detectLanguageCode(for: text, among: languages), code, text)
+                }
+            }
         }
         XCTAssertNil(TranslatorLogic.detectLanguageCode(for: "  \n"))
+    }
+
+    func testAdditionalLanguagesAreDetected() {
+        let samples = [
+            "it": "Buongiorno, come stai oggi?", "nl": "Goedemorgen, hoe gaat het met je?", "pl": "Dzień dobry, jak się masz?",
+            "uk": "Доброго ранку, як у тебе справи?", "cs": "Dobré ráno, jak se dnes máš?", "sk": "Dobré ráno, ako sa dnes máš?",
+            "sl": "Danes je zelo lepo vreme, zato gremo na sprehod", "hr": "Danas je jako lijepo vrijeme i idemo u šetnju",
+            "sr": "Данас је веома лепо време и идемо у шетњу", "bg": "Днес времето е много хубаво и отиваме на разходка",
+            "el": "Καλημέρα, τι κάνεις;", "hu": "Jó reggelt, hogy vagy ma?", "sv": "God morgon, hur mår du idag?",
+            "da": "Godmorgen, hvordan har du det i dag?", "no": "God morgen, hvordan har du det i dag? Jeg skal ikke på jobb",
+            "fi": "Hyvää huomenta, mitä sinulle kuuluu?", "is": "Góðan daginn, hvernig hefur þú það?",
+            "et": "Täna on väga ilus ilm ja me läheme jalutama", "lv": "Šodien ir ļoti jauks laiks", "lt": "Šiandien yra labai gražus oras",
+            "ca": "Bon dia, com estàs avui? Què vols fer?", "tr": "Günaydın, bugün nasılsın?", "ar": "صباح الخير، كيف حالك اليوم؟",
+            "he": "בוקר טוב, מה שלומך היום?", "fa": "صبح بخیر، امروز چطوری؟", "ur": "صبح بخیر، آپ آج کیسے ہیں؟",
+            "bn": "সুপ্রভাত, আপনি কেমন আছেন?", "mr": "शुभ सकाळ, आज तुम्ही कसे आहात?", "gu": "સુપ્રભાત, તમે કેમ છો?",
+            "pa": "ਸ਼ੁਭ ਸਵੇਰ, ਤੁਸੀਂ ਕਿਵੇਂ ਹੋ?", "ta": "காலை வணக்கம், எப்படி இருக்கிறீர்கள்?", "te": "శుభోదయం, మీరు ఎలా ఉన్నారు?",
+            "kn": "ಶುಭೋದಯ, ನೀವು ಹೇಗಿದ್ದೀರಿ?", "ml": "സുപ്രഭാതം, സുഖമാണോ?", "th": "สวัสดีตอนเช้า คุณเป็นอย่างไรบ้าง",
+            "vi": "Chào buổi sáng, hôm nay bạn thế nào?", "id": "Selamat pagi, apa kabar kamu hari ini?",
+            "fil-PH": "Magandang umaga, kumusta ka ngayon?", "sw": "Habari za asubuhi, leo ni siku nzuri sana",
+            "zu": "Sawubona, unjani namhlanje? Ngiyabonga kakhulu"
+        ]
+        XCTAssertEqual(Set(samples.keys), Set(TranslationLanguage.additional.map(\.code)))
+        let all = TranslationLanguage.common + TranslationLanguage.additional
+        let common = Set(TranslationLanguage.common.map(\.code))
+        for (code, text) in samples {
+            XCTAssertEqual(TranslatorLogic.detectLanguageCode(for: text, among: all), code, text)
+            // An Intel Mac must never get a language that it has no model for.
+            XCTAssertTrue(common.contains(TranslatorLogic.detectLanguageCode(for: text, among: TranslationLanguage.common) ?? ""), text)
+        }
+    }
+
+    #if arch(arm64)
+    @MainActor
+    func testSourceOnlyLanguageIsNeverATarget() {
+        let engine = TranslatorEngine.shared
+        let (source, target) = (engine.sourceLanguage, engine.targetLanguage)
+        defer { engine.clear(); engine.sourceLanguage = source; engine.targetLanguage = target }
+        engine.clear()
+        engine.targetLanguage = .english
+        engine.sourceLanguage = TranslationLanguage.find(code: "zu")!
+        XCTAssertFalse(engine.canSwapLanguages)
+        engine.swapLanguages()
+        XCTAssertEqual(engine.targetLanguage, .english)
+        engine.sourceLanguage = .russian
+        XCTAssertTrue(engine.canSwapLanguages)
+
+        let defaults = UserDefaults(suiteName: "kerno.source-only")!
+        defer { defaults.removePersistentDomain(forName: "kerno.source-only") }
+        defaults.set("zu", forKey: "target")
+        XCTAssertEqual(TranslatorLogic.savedTarget("target", in: defaults), .home)
+    }
+    #endif
+
+    @MainActor
+    func testAdditionalLanguagesInTheMenu() {
+        XCTAssertEqual(TranslationLanguage.others(in: TranslationLanguage.common), [])
+        let others = TranslationLanguage.others(in: TranslationLanguage.common + TranslationLanguage.additional)
+        XCTAssertEqual(Set(others), Set(TranslationLanguage.additional))
+        for (first, second) in zip(others, others.dropFirst()) {
+            XCTAssertNotEqual(first.displayName.localizedStandardCompare(second.displayName), .orderedDescending)
+        }
+    }
+
+    /// A voice of another language would read nonsense, so the button is hidden instead.
+    @MainActor
+    func testVoiceMatchesTheLanguage() {
+        for code in ["fa", "et", "zu", "gu", "pl", "no", "fr", "zh-Hans"] {
+            guard let voice = TranslatorEngine.voice(for: code) else { continue }
+            XCTAssertTrue(voice.language.hasPrefix(code == "no" ? "nb" : String(code.prefix(2))), "\(code): \(voice.language)")
+        }
+        XCTAssertEqual(TranslatorEngine.voice(for: "fr")?.language, "fr-FR")
     }
 
     @MainActor
@@ -170,7 +254,13 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(TranslationLanguage.find(code: "pt-PT"), .portuguese)
         XCTAssertEqual(TranslationLanguage.find(code: "zh-CN"), .chinese)
         XCTAssertEqual(TranslationLanguage.find(code: "auto"), .auto)
+        #if arch(arm64)
+        XCTAssertEqual(TranslationLanguage.find(code: "pl-PL")?.nameEN, "Polish")
+        XCTAssertEqual(TranslationLanguage.find(code: "fil")?.code, "fil-PH")
+        #else
         XCTAssertNil(TranslationLanguage.find(code: "pl"))
+        #endif
+        XCTAssertNil(TranslationLanguage.find(code: "kk"))
 
         // A text that is already in the target language goes to the interface language, or to English.
         XCTAssertEqual(TranslationLanguage.russian.alternative(home: .russian), .english)
@@ -207,12 +297,37 @@ final class CoreTests: XCTestCase {
         let resources = LocalizationTests.root.appendingPathComponent("Resources")
         let worker = try String(contentsOf: resources.appendingPathComponent("offline_translate_worker.py"), encoding: .utf8)
         let setup = try String(contentsOf: resources.appendingPathComponent("setup_offline_translator.sh"), encoding: .utf8)
-        for language in TranslationLanguage.targets {
+        for language in TranslationLanguage.common + TranslationLanguage.additional {
             XCTAssertTrue(worker.contains("\"\(language.code)\": \"\(language.nameEN)\""), language.code)
         }
         XCTAssertEqual(OfflineModelFiles.pairNames.count, 20)
         for pair in OfflineModelFiles.pairNames { XCTAssertTrue(setup.contains(" \(pair)-"), pair) }
     }
+
+    #if arch(arm64)
+    /// Foreign alphabets and endless repetitions are what goes wrong in the rarer languages.
+    func testWorkerTellsAlphabetsAndRepetitions() throws {
+        let check = """
+        import sys
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, sys.argv[1])
+        import offline_translate_worker as w
+        assert w.WIDELY_SPOKEN == set(sys.argv[2].split(","))
+        assert w.scripts_of("Hello α µ º é 👍 1") == set()
+        assert w.scripts_of("«мир» ਸ") == {"CYRILLIC", "GURMUKHI"}
+        assert w.is_stuck("na maji katikaonyesha katikaonyesha katikaonyesha katikaonyesha", "water")
+        assert not w.is_stuck("ha ha ha ha", "ha ha ha ha")
+        assert not w.is_stuck("The meeting was moved to Friday, and Friday it is.", "")
+        """
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-c", check, LocalizationTests.root.appendingPathComponent("Resources").path,
+                             TranslationLanguage.common.map(\.code).joined(separator: ",")]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+    }
+    #endif
 
     // 6. Verify Keyboard Cleaning Mode 5x Escape unlock counter
     func testEscapeSequence() {

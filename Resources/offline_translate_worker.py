@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Kerno 100% Offline Neural Translator Worker (11 languages).
+Kerno 100% Offline Neural Translator Worker (51 languages on Apple Silicon, 11 on Intel).
 Prefers Google DeepMind TranslateGemma-4B-IT (4-bit Apple Silicon MLX) with
 <end_of_turn> EOS stopping and per-language-pair KV prefix caching (~140–380ms
 per translation on Apple Silicon GPU). Falls back to legacy CTranslate2 Argos
@@ -13,6 +13,7 @@ import re
 import signal
 import sys
 import threading
+import unicodedata
 
 # Enforce strictly offline execution at the HuggingFace / Transformers library level
 os.environ["HF_HUB_OFFLINE"] = "1"
@@ -38,11 +39,82 @@ LANG_NAMES = {
     "ja": "Japanese",
     "ko": "Korean",
     "hi": "Hindi",
+    # Only TranslateGemma knows the languages below; there are no pair models for them here.
+    "it": "Italian",
+    "nl": "Dutch",
+    "pl": "Polish",
+    "uk": "Ukrainian",
+    "cs": "Czech",
+    "sk": "Slovak",
+    "sl": "Slovenian",
+    "hr": "Croatian",
+    "sr": "Serbian",
+    "bg": "Bulgarian",
+    "el": "Greek",
+    "hu": "Hungarian",
+    "sv": "Swedish",
+    "da": "Danish",
+    "no": "Norwegian",
+    "fi": "Finnish",
+    "is": "Icelandic",
+    "et": "Estonian",
+    "lv": "Latvian",
+    "lt": "Lithuanian",
+    "ca": "Catalan",
+    "tr": "Turkish",
+    "ar": "Arabic",
+    "he": "Hebrew",
+    "fa": "Persian",
+    "ur": "Urdu",
+    "bn": "Bengali",
+    "mr": "Marathi",
+    "gu": "Gujarati",
+    "pa": "Punjabi",
+    "ta": "Tamil",
+    "te": "Telugu",
+    "kn": "Kannada",
+    "ml": "Malayalam",
+    "th": "Thai",
+    "vi": "Vietnamese",
+    "id": "Indonesian",
+    "fil-PH": "Filipino",
+    "sw": "Swahili",
+    "zu": "Zulu",
 }
 SUPPORTED_LANGS = set(LANG_NAMES)
 DENSE_LANGS = {"zh-Hans", "ja", "ko"}
 # Sentences follow each other without a space.
 UNSPACED_LANGS = {"zh-Hans", "ja"}
+
+# In rarer languages the model sometimes slips into another alphabet in the middle of a word,
+# so for these it gets only the letters of the language, Latin and Greek ones (names, units)
+# and foreign words from the source; words in the source language itself have to be translated.
+WIDELY_SPOKEN = {"ru", "en", "ro", "de", "es", "fr", "pt-BR", "zh-Hans", "ja", "ko", "hi"}
+OWN_SCRIPT = {
+    "uk": "CYRILLIC", "bg": "CYRILLIC", "sr": "CYRILLIC", "he": "HEBREW",
+    "ar": "ARABIC", "fa": "ARABIC", "ur": "ARABIC", "mr": "DEVANAGARI", "bn": "BENGALI", "gu": "GUJARATI",
+    "ta": "TAMIL", "te": "TELUGU", "kn": "KANNADA", "ml": "MALAYALAM", "th": "THAI",
+}
+SOURCE_SCRIPTS = {
+    **{code: {script} for code, script in OWN_SCRIPT.items()}, "ru": {"CYRILLIC"}, "hi": {"DEVANAGARI"}, "pa": {"GURMUKHI"},
+    "zh-Hans": {"CJK"}, "ja": {"CJK", "HIRAGANA", "KATAKANA"}, "ko": {"HANGUL", "CJK"},
+}
+OTHER_SCRIPTS = set.union(*SOURCE_SCRIPTS.values()) | {
+    "ORIYA", "SINHALA", "TIBETAN", "LAO", "MYANMAR", "KHMER", "ARMENIAN", "GEORGIAN", "ETHIOPIC",
+    "SYRIAC", "THAANA", "MONGOLIAN", "CHEROKEE", "CANADIAN", "BOPOMOFO",
+}
+# One word or phrase over and over: the model is stuck.
+STUCK = re.compile(r"(\S{2,}|\S.{2,60}?\S)(?:\s+\1){3,}", re.DOTALL)
+
+
+def scripts_of(text: str) -> set:
+    """Alphabets of the text except Latin and Greek, by the Unicode names of its letters and vowel signs."""
+    names = (unicodedata.name(char, "").split(" ")[0] for char in set(text) if unicodedata.category(char)[0] in "LM")
+    return OTHER_SCRIPTS.intersection(names)
+
+
+def is_stuck(output: str, source: str) -> bool:
+    return bool(STUCK.search(output)) and not STUCK.search(source)
 
 
 def split_by_length(sentence: str, limit: int):
@@ -114,7 +186,7 @@ class TranslateGemmaMLXEngine:
             trim_prompt_cache,
             can_trim_prompt_cache,
         )
-        from mlx_lm.sample_utils import make_sampler
+        from mlx_lm.sample_utils import make_logits_processors, make_sampler
 
         self.mx = mx
         # Cap MLX Metal buffer cache so idle unified RAM stays bounded on 16GB Macs
@@ -130,6 +202,9 @@ class TranslateGemmaMLXEngine:
         self.trim_prompt_cache = trim_prompt_cache
         self.can_trim_prompt_cache = can_trim_prompt_cache
         self.sampler = make_sampler(temp=0.0)
+        self.make_logits_processors = make_logits_processors
+        self.token_scripts = None
+        self.script_masks = {}  # allowed scripts -> penalty for every token
         self.model, self.tokenizer = load(model_dir)
         # Critical for Gemma 3 / TranslateGemma: stop immediately at <end_of_turn>
         # instead of generating repeated turn markers until max_tokens.
@@ -204,10 +279,48 @@ class TranslateGemmaMLXEngine:
                 text = "\n".join(lines[1:-1]).strip()
         return text
 
+    def _keep_script(self, text: str, src_code: str, dst_code: str):
+        """Logits processor that rules out letters of unrelated alphabets."""
+        foreign = scripts_of(text) - SOURCE_SCRIPTS.get(src_code, set())
+        allowed = frozenset(foreign | ({OWN_SCRIPT[dst_code]} if dst_code in OWN_SCRIPT else set()))
+        mask = self.script_masks.get(allowed)
+        if mask is None:
+            if self.token_scripts is None:
+                vocab = self.tokenizer.get_vocab()
+                self.token_scripts = [(index, scripts_of(token)) for token, index in vocab.items()]
+                self.token_scripts = [(index, scripts) for index, scripts in self.token_scripts if scripts]
+            size = max(index for index, _ in self.token_scripts) + 1
+            values = [0.0] * size
+            for index, scripts in self.token_scripts:
+                if not scripts <= allowed:
+                    values[index] = float("-inf")
+            if len(self.script_masks) >= 4:
+                self.script_masks.clear()
+            mask = self.script_masks[allowed] = self.mx.array(values)
+
+        def processor(_, logits):
+            known = mask.shape[0]
+            return self.mx.concatenate([logits[..., :known] + mask, logits[..., known:]], axis=-1)
+
+        return processor
+
     def _translate_chunk(self, chunk: str, src_code: str, dst_code: str) -> str:
         stripped = chunk.strip()
         if not stripped:
             return ""
+        if dst_code in WIDELY_SPOKEN:
+            return self._generate_chunk(stripped, src_code, dst_code)
+        with self.lock:
+            processors = [self._keep_script(stripped, src_code, dst_code)]
+        output = self._generate_chunk(stripped, src_code, dst_code, processors)
+        if is_stuck(output, stripped):
+            processors += self.make_logits_processors(repetition_penalty=1.2, repetition_context_size=48)
+            again = self._generate_chunk(stripped, src_code, dst_code, processors)
+            if not is_stuck(again, stripped):
+                return again
+        return output
+
+    def _generate_chunk(self, stripped: str, src_code: str, dst_code: str, processors=None) -> str:
 
         size = len(stripped) * (3 if src_code in DENSE_LANGS else 1)
         est_tokens = max(16, size // 2 + 24)
@@ -232,6 +345,7 @@ class TranslateGemmaMLXEngine:
                                 prompt=suffix_ids,
                                 max_tokens=max_tokens,
                                 sampler=self.sampler,
+                                logits_processors=processors,
                                 prompt_cache=cache,
                                 verbose=False,
                             )
@@ -253,6 +367,7 @@ class TranslateGemmaMLXEngine:
                 prompt=prompt,
                 max_tokens=max_tokens,
                 sampler=self.sampler,
+                logits_processors=processors,
                 verbose=False,
             )
             self._release_metal_cache()

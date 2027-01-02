@@ -80,7 +80,7 @@ final class LocalizationTests: XCTestCase {
     }
 
     private func keysInCode() throws -> Set<String> {
-        var keys = Set(TranslationLanguage.sources.map(\.nameEN))
+        var keys = Set(([.auto] + TranslationLanguage.common + TranslationLanguage.additional).map(\.nameEN))
         let folder = Self.root.appendingPathComponent("Sources")
         let call = try NSRegularExpression(pattern: #"(?<!\w)t\(\s*(?=")|(?<!\w)(?:one|many): (?=")"#)
         for case let url as URL in try XCTUnwrap(FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil))

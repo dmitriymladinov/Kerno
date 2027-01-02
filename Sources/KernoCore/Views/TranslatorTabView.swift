@@ -128,7 +128,8 @@ public struct TranslatorTabView: View {
     // MARK: - One-Click Local Offline Translator Setup Card (Clean Mac First Launch)
 
     private var offlineSetupCardView: some View {
-        VStack(spacing: 12) {
+        let languageCount = TranslationLanguage.targets.count
+        return VStack(spacing: 12) {
             Spacer(minLength: 0)
 
             ZStack {
@@ -144,9 +145,12 @@ public struct TranslatorTabView: View {
                 Text(AppStrings.t("Локальный переводчик", "Offline Translator"))
                     .font(JouleStyle.titleFont)
 
-                Text(AppStrings.t(
-                    "Скачайте 11 языков один раз (~2,2 ГБ), после чего перевод работает полностью без интернета.",
-                    "Download 11 languages once (~2.2 GB), then translate completely without internet."
+                Text(translator.isInstallingOffline ? AppStrings.t(
+                    "Окно можно закрыть, загрузка продолжится. Не выходите из Kerno.",
+                    "You can close this window, the download continues. Just keep Kerno running."
+                ) : AppStrings.t(
+                    "Скачайте \(languageCount) \(languageCount % 10 == 1 && languageCount % 100 != 11 ? "язык" : "языков") один раз (~2,2 ГБ), после чего перевод работает полностью без интернета.",
+                    "Download \(languageCount) languages once (~2.2 GB), then translate completely without internet."
                 ))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
@@ -157,8 +161,12 @@ public struct TranslatorTabView: View {
 
             if translator.isInstallingOffline {
                 VStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
+                    if let progress = translator.installProgress {
+                        downloadProgressView(progress)
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
                     Text(translator.installStageText.isEmpty
                          ? AppStrings.t("Установка…", "Installing…")
                          : translator.installStageText)
@@ -210,6 +218,25 @@ public struct TranslatorTabView: View {
         .padding(.horizontal, JouleStyle.contentInset)
     }
 
+    private func downloadProgressView(_ progress: ModelDownloadProgress) -> some View {
+        VStack(spacing: 6) {
+            Text(verbatim: "\(progress.percent)%")
+                .font(.system(size: 20, weight: .semibold))
+                .monospacedDigit()
+            JouleProgressBar(fraction: progress.fraction, height: 6)
+                .frame(height: 6)
+            VStack(spacing: 2) {
+                Text(progress.sizeText)
+                Text(progress.timeText)
+            }
+            .font(.system(size: 11.5))
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10)
+        .accessibilityElement(children: .combine)
+    }
+
     // MARK: - Compact Translator Editor View
 
     private var editorContentView: some View {
@@ -226,13 +253,14 @@ public struct TranslatorTabView: View {
 
                 AccentCircleButton(
                     symbol: "arrow.left.arrow.right",
-                    isActive: true,
+                    isActive: translator.canSwapLanguages,
                     size: 28,
                     iconSize: 11.5,
                     tooltip: AppStrings.t("Поменять языки местами", "Swap Languages")
                 ) {
                     translator.swapLanguages()
                 }
+                .disabled(!translator.canSwapLanguages)
 
                 CenteredLanguagePill(
                     title: targetLabel,
@@ -327,6 +355,7 @@ public struct TranslatorTabView: View {
                                 .font(.system(size: 13.5))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                .readingDirection(of: translator.effectiveTargetCode)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -349,14 +378,16 @@ public struct TranslatorTabView: View {
                     Spacer()
 
                     if !translator.translatedText.isEmpty {
-                        AccentCircleButton(
-                            symbol: "speaker.wave.2.fill",
-                            isActive: false,
-                            size: 25,
-                            iconSize: 10.5,
-                            tooltip: AppStrings.t("Озвучить", "Speak")
-                        ) {
-                            translator.speakTranslation()
+                        if translator.canSpeakTranslation {
+                            AccentCircleButton(
+                                symbol: "speaker.wave.2.fill",
+                                isActive: false,
+                                size: 25,
+                                iconSize: 10.5,
+                                tooltip: AppStrings.t("Озвучить", "Speak")
+                            ) {
+                                translator.speakTranslation()
+                            }
                         }
 
                         AccentCircleButton(
@@ -459,6 +490,13 @@ public struct TranslatorTabView: View {
     }
 }
 
+extension View {
+    /// Starts the lines on the right for Arabic, Hebrew, Persian and Urdu.
+    func readingDirection(of code: String) -> some View {
+        environment(\.layoutDirection, TranslationLanguage.isRightToLeft(code) ? .rightToLeft : .leftToRight)
+    }
+}
+
 // MARK: - Mixer-Matched Translation History Card
 
 private struct TranslationHistoryCard: View {
@@ -527,6 +565,7 @@ private struct TranslationHistoryCard: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+                .readingDirection(of: item.sourceCode)
 
             Text(item.translatedText)
                 .font(.system(size: 12.5, weight: .medium))
@@ -535,6 +574,7 @@ private struct TranslationHistoryCard: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+                .readingDirection(of: item.targetCode)
         }
         .padding(.horizontal, JouleStyle.contentInset + 2)
         .padding(.vertical, 6)
@@ -659,12 +699,25 @@ private struct NativeMenuClickTrigger: NSViewRepresentable {
 
         override func mouseDown(with event: NSEvent) {
             let menu = NSMenu()
-            for (idx, lang) in items.enumerated() {
+            func add(_ lang: TranslationLanguage, to menu: NSMenu) {
+                guard let idx = items.firstIndex(of: lang) else { return }
                 let item = NSMenuItem(title: lang.displayName, action: #selector(handlePick(_:)), keyEquivalent: "")
                 item.target = self
                 item.tag = idx
                 item.state = (lang == selected) ? .on : .off
                 menu.addItem(item)
+            }
+            let others = TranslationLanguage.others(in: items)
+            for lang in items where !others.contains(lang) { add(lang, to: menu) }
+            if !others.isEmpty {
+                menu.addItem(.separator())
+                // The chosen language stays in sight.
+                if others.contains(selected) { add(selected, to: menu) }
+                let more = NSMenuItem(title: AppStrings.t("Другие языки", "Other languages"), action: nil, keyEquivalent: "")
+                let submenu = NSMenu()
+                for lang in others { add(lang, to: submenu) }
+                more.submenu = submenu
+                menu.addItem(more)
             }
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: self)
         }

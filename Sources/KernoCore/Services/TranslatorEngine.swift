@@ -1,8 +1,68 @@
 import AppKit
 import AVFoundation
 import Foundation
-import NaturalLanguage
 import os
+
+// MARK: - Model Download Progress
+
+/// How much of the language model is on the disk and how long the rest will take.
+public struct ModelDownloadProgress: Equatable, Sendable {
+    public private(set) var done: Int64 = 0
+    public private(set) var total: Int64 = 0
+    private var samples: [Sample] = []
+
+    private struct Sample: Equatable, Sendable {
+        let time: TimeInterval
+        let done: Int64
+    }
+
+    /// Data reaches the disk in bursts, so the speed is an average over this many seconds.
+    private static let window: TimeInterval = 60
+    private static let minimumSpan: TimeInterval = 5
+
+    public init() {}
+
+    /// Reads "PROGRESS:<bytes ready>:<bytes in total>" from the setup script.
+    static func parse(_ line: String) -> (done: Int64, total: Int64)? {
+        let parts = line.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "PROGRESS",
+              let done = Int64(parts[1]), let total = Int64(parts[2]), done >= 0, total > 0 else { return nil }
+        return (min(done, total), total)
+    }
+
+    mutating func add(done newDone: Int64, total newTotal: Int64, at time: TimeInterval) {
+        total = newTotal
+        // Temporary files come and go; the bar never moves back.
+        done = min(newTotal, max(done, newDone))
+        samples.append(Sample(time: time, done: done))
+        while samples.count > 2, time - samples[1].time >= Self.window { samples.removeFirst() }
+    }
+
+    public var fraction: Double { total > 0 ? Double(done) / Double(total) : 0 }
+
+    /// 100% appears only when everything is here.
+    public var percent: Int { Int(fraction * 100) }
+
+    /// Unknown at the start and while nothing arrives.
+    public var secondsLeft: TimeInterval? {
+        guard let first = samples.first, let last = samples.last, done < total,
+              last.time - first.time >= Self.minimumSpan, last.done > first.done else { return nil }
+        return Double(total - done) * (last.time - first.time) / Double(last.done - first.done)
+    }
+
+    public var sizeText: String {
+        let ready = AppStrings.formatBytes(done), all = AppStrings.formatBytes(total)
+        return AppStrings.t("\(ready) из \(all)", "\(ready) of \(all)")
+    }
+
+    public var timeText: String {
+        if done >= total { return AppStrings.t("Почти готово…", "Almost ready…") }
+        guard let seconds = secondsLeft else { return AppStrings.t("Считаем время…", "Estimating time…") }
+        if seconds < 60 { return AppStrings.t("Осталось меньше минуты", "Less than a minute left") }
+        let time = AppStrings.formatUptime((seconds / 60).rounded(.up) * 60)
+        return AppStrings.t("Осталось около \(time)", "About \(time) left")
+    }
+}
 
 // MARK: - Supported Offline Languages
 
@@ -30,10 +90,65 @@ public struct TranslationLanguage: Identifiable, Hashable, Codable, Sendable {
     public static let hindi = TranslationLanguage(code: "hi", nameRU: "Хинди", nameEN: "Hindi", shortCode: "HI")
 
     /// Every interface language plus Romanian. The codes are the ones the model and AppStrings use.
-    public static let targets: [TranslationLanguage] = [
+    /// Both kinds of Mac have these; the small models for Intel know no others.
+    public static let common: [TranslationLanguage] = [
         .russian, .english, .romanian, .german, .spanish, .french, .portuguese, .chinese, .japanese, .korean, .hindi
     ]
-    public static let sources: [TranslationLanguage] = [.auto] + targets
+
+    /// Only the model for Apple Silicon knows these. They are already inside it and need no extra download.
+    static let additional: [TranslationLanguage] = [
+        TranslationLanguage(code: "it", nameRU: "Итальянский", nameEN: "Italian", shortCode: "IT"),
+        TranslationLanguage(code: "nl", nameRU: "Нидерландский", nameEN: "Dutch", shortCode: "NL"),
+        TranslationLanguage(code: "pl", nameRU: "Польский", nameEN: "Polish", shortCode: "PL"),
+        TranslationLanguage(code: "uk", nameRU: "Украинский", nameEN: "Ukrainian", shortCode: "UK"),
+        TranslationLanguage(code: "cs", nameRU: "Чешский", nameEN: "Czech", shortCode: "CS"),
+        TranslationLanguage(code: "sk", nameRU: "Словацкий", nameEN: "Slovak", shortCode: "SK"),
+        TranslationLanguage(code: "sl", nameRU: "Словенский", nameEN: "Slovenian", shortCode: "SL"),
+        TranslationLanguage(code: "hr", nameRU: "Хорватский", nameEN: "Croatian", shortCode: "HR"),
+        TranslationLanguage(code: "sr", nameRU: "Сербский", nameEN: "Serbian", shortCode: "SR"),
+        TranslationLanguage(code: "bg", nameRU: "Болгарский", nameEN: "Bulgarian", shortCode: "BG"),
+        TranslationLanguage(code: "el", nameRU: "Греческий", nameEN: "Greek", shortCode: "EL"),
+        TranslationLanguage(code: "hu", nameRU: "Венгерский", nameEN: "Hungarian", shortCode: "HU"),
+        TranslationLanguage(code: "sv", nameRU: "Шведский", nameEN: "Swedish", shortCode: "SV"),
+        TranslationLanguage(code: "da", nameRU: "Датский", nameEN: "Danish", shortCode: "DA"),
+        TranslationLanguage(code: "no", nameRU: "Норвежский", nameEN: "Norwegian", shortCode: "NO"),
+        TranslationLanguage(code: "fi", nameRU: "Финский", nameEN: "Finnish", shortCode: "FI"),
+        TranslationLanguage(code: "is", nameRU: "Исландский", nameEN: "Icelandic", shortCode: "IS"),
+        TranslationLanguage(code: "et", nameRU: "Эстонский", nameEN: "Estonian", shortCode: "ET"),
+        TranslationLanguage(code: "lv", nameRU: "Латышский", nameEN: "Latvian", shortCode: "LV"),
+        TranslationLanguage(code: "lt", nameRU: "Литовский", nameEN: "Lithuanian", shortCode: "LT"),
+        TranslationLanguage(code: "ca", nameRU: "Каталанский", nameEN: "Catalan", shortCode: "CA"),
+        TranslationLanguage(code: "tr", nameRU: "Турецкий", nameEN: "Turkish", shortCode: "TR"),
+        TranslationLanguage(code: "ar", nameRU: "Арабский", nameEN: "Arabic", shortCode: "AR"),
+        TranslationLanguage(code: "he", nameRU: "Иврит", nameEN: "Hebrew", shortCode: "HE"),
+        TranslationLanguage(code: "fa", nameRU: "Персидский", nameEN: "Persian", shortCode: "FA"),
+        TranslationLanguage(code: "ur", nameRU: "Урду", nameEN: "Urdu", shortCode: "UR"),
+        TranslationLanguage(code: "bn", nameRU: "Бенгальский", nameEN: "Bengali", shortCode: "BN"),
+        TranslationLanguage(code: "mr", nameRU: "Маратхи", nameEN: "Marathi", shortCode: "MR"),
+        TranslationLanguage(code: "gu", nameRU: "Гуджарати", nameEN: "Gujarati", shortCode: "GU"),
+        TranslationLanguage(code: "pa", nameRU: "Панджаби", nameEN: "Punjabi", shortCode: "PA"),
+        TranslationLanguage(code: "ta", nameRU: "Тамильский", nameEN: "Tamil", shortCode: "TA"),
+        TranslationLanguage(code: "te", nameRU: "Телугу", nameEN: "Telugu", shortCode: "TE"),
+        TranslationLanguage(code: "kn", nameRU: "Каннада", nameEN: "Kannada", shortCode: "KN"),
+        TranslationLanguage(code: "ml", nameRU: "Малаялам", nameEN: "Malayalam", shortCode: "ML"),
+        TranslationLanguage(code: "th", nameRU: "Тайский", nameEN: "Thai", shortCode: "TH"),
+        TranslationLanguage(code: "vi", nameRU: "Вьетнамский", nameEN: "Vietnamese", shortCode: "VI"),
+        TranslationLanguage(code: "id", nameRU: "Индонезийский", nameEN: "Indonesian", shortCode: "ID"),
+        TranslationLanguage(code: "fil-PH", nameRU: "Филиппинский", nameEN: "Filipino", shortCode: "FIL"),
+        TranslationLanguage(code: "sw", nameRU: "Суахили", nameEN: "Swahili", shortCode: "SW"),
+        TranslationLanguage(code: "zu", nameRU: "Зулу", nameEN: "Zulu", shortCode: "ZU")
+    ]
+
+    /// The model understands these well but cannot write in them: it mixes in other languages and alphabets.
+    static let readOnlyCodes: Set<String> = ["pa", "zu"]
+
+    #if arch(arm64)
+    static let all: [TranslationLanguage] = common + additional
+    #else
+    static let all: [TranslationLanguage] = common
+    #endif
+    public static let sources: [TranslationLanguage] = [.auto] + all
+    public static let targets: [TranslationLanguage] = all.filter { !readOnlyCodes.contains($0.code) }
 
     /// The language of the interface: the natural one to translate into.
     public static var home: TranslationLanguage { find(code: AppStrings.language) ?? .english }
@@ -42,6 +157,15 @@ public struct TranslationLanguage: Identifiable, Hashable, Codable, Sendable {
     public static func find(code: String) -> TranslationLanguage? {
         func base(_ code: String) -> Substring { code.lowercased().prefix { $0 != "-" && $0 != "_" } }
         return sources.first { base($0.code) == base(code) }
+    }
+
+    /// Arabic, Hebrew, Persian and Urdu are written from right to left.
+    public static func isRightToLeft(_ code: String) -> Bool { ["ar", "he", "fa", "ur"].contains(code) }
+
+    /// The languages for the menu that stay out of its first level, in the alphabetical order of the interface.
+    static func others(in items: [TranslationLanguage]) -> [TranslationLanguage] {
+        items.filter { additional.contains($0) }
+            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
 
     /// Where to translate a text that is already in this language.
@@ -86,73 +210,17 @@ public enum TranslatorLogic {
 
     /// A target is never "Auto". Without a saved choice it is the interface language.
     static func savedTarget(_ key: String, in defaults: UserDefaults = .standard) -> TranslationLanguage {
-        guard let saved = savedLanguage(key, in: defaults), saved != .auto else { return .home }
+        guard let saved = savedLanguage(key, in: defaults), TranslationLanguage.targets.contains(saved) else { return .home }
         return saved
     }
 
-    private static let romanianDiacritics = CharacterSet(charactersIn: "ășțşţĂȘȚŞŢ")
-    /// Common unambiguous Romanian words often typed without diacritics on standard keyboards.
-    private static let romanianAsciiWords: Set<String> = [
-        "salut", "buna", "multumesc", "mersi", "revedere", "dimineata", "seara", "noapte",
-        "scuze", "bine", "foarte", "acasa", "pentru", "despre", "acum", "aici", "acolo",
-        "unde", "cand", "cum", "faci", "rog", "frumos", "azi", "maine", "ieri", "prieten",
-        "munca", "timp", "ziua", "nimic", "ceva", "toate", "doar", "daca", "poate", "trebuie"
-    ]
-
-    /// Detects the dominant supported language with local script checks and NaturalLanguage.
+    /// Detects the dominant supported language on the Mac itself.
     public static func detectLanguageCode(for text: String) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        detectLanguageCode(for: text, among: TranslationLanguage.all)
+    }
 
-        var cyrillic = 0, latin = 0, kana = 0, han = 0, hangul = 0, devanagari = 0
-        for scalar in trimmed.unicodeScalars {
-            switch scalar.value {
-            case 0x41...0x5A, 0x61...0x7A, 0xC0...0x24F: latin += 1
-            case 0x0400...0x04FF: cyrillic += 1
-            case 0x0900...0x097F: devanagari += 1
-            case 0x3041...0x30FF, 0xFF66...0xFF9D: kana += 1
-            case 0x3400...0x4DBF, 0x4E00...0x9FFF: han += 1
-            case 0x1100...0x11FF, 0x3130...0x318F, 0xAC00...0xD7AF: hangul += 1
-            default: break
-            }
-        }
-        // One East Asian character says as much as several letters, so an app name
-        // in Latin letters does not outweigh the sentence around it.
-        let scripts = [("ru", cyrillic), ("hi", devanagari), ("ko", hangul * 4), ("cjk", (kana + han) * 4)]
-        if let script = scripts.max(by: { $0.1 < $1.1 }), script.1 > latin {
-            guard script.0 == "cjk" else { return script.0 }
-            if kana > 0 { return "ja" }
-            let recognizer = NLLanguageRecognizer()
-            recognizer.languageConstraints = [.simplifiedChinese, .traditionalChinese, .japanese]
-            recognizer.processString(trimmed)
-            return recognizer.dominantLanguage == .japanese ? "ja" : "zh-Hans"
-        }
-        guard latin > 0 else { return "ru" }
-
-        // These letters exist only in Romanian among the supported languages.
-        if trimmed.rangeOfCharacter(from: romanianDiacritics) != nil {
-            return "ro"
-        }
-
-        // Single-word or short Romanian phrases typed without diacritics (e.g. "salut", "ce faci", "multumesc")
-        let lowerWords = trimmed.lowercased()
-            .components(separatedBy: CharacterSet.letters.inverted)
-            .filter { !$0.isEmpty }
-        if !lowerWords.isEmpty && lowerWords.count <= 6 {
-            let roHits = lowerWords.filter { romanianAsciiWords.contains($0) }.count
-            if roHits > 0 && roHits * 2 >= lowerWords.count {
-                return "ro"
-            }
-        }
-
-        let recognizer = NLLanguageRecognizer()
-        recognizer.languageConstraints = [.english, .romanian, .german, .spanish, .french, .portuguese]
-        recognizer.processString(trimmed)
-        let guesses = recognizer.languageHypotheses(withMaximum: 6)
-        guard let best = guesses.max(by: { $0.value < $1.value }) else { return "en" }
-        // A word like "table" or "message" exists in several languages; English is the usual one.
-        if best.value < 0.6, guesses[.english, default: 0] > 0.1 { return "en" }
-        return TranslationLanguage.find(code: best.key.rawValue)?.code ?? "en"
+    static func detectLanguageCode(for text: String, among languages: [TranslationLanguage]) -> String? {
+        LanguageDetector.detect(text, supported: Set(languages.map(\.code)))
     }
 
     /// Resolves effective offline (source, target) pair.
@@ -193,7 +261,7 @@ public final class TranslationTicket: Sendable {
 /// Checks that the weights are complete. A cancelled download leaves only the small config files.
 enum OfflineModelFiles {
     /// Folders of the small models for Intel Macs: every language to English and back.
-    static let pairNames: [String] = TranslationLanguage.targets.filter { $0 != .english }.flatMap { language in
+    static let pairNames: [String] = TranslationLanguage.common.filter { $0 != .english }.flatMap { language in
         let code = ["pt-BR": "pb", "zh-Hans": "zh"][language.code] ?? language.code
         return ["en_\(code)", "\(code)_en"]
     }
@@ -539,6 +607,8 @@ public final class TranslatorEngine: ObservableObject {
     @Published public private(set) var isInstallingOffline: Bool = false
     @Published public private(set) var installStageText: String = ""
     @Published public private(set) var installError: String?
+    /// Known only while the language model itself is downloading.
+    @Published public private(set) var installProgress: ModelDownloadProgress?
 
     private var suppressAutoTranslate = false
     private var debounceTask: Task<Void, Never>?
@@ -547,6 +617,7 @@ public final class TranslatorEngine: ObservableObject {
     private var activeTicket: TranslationTicket?
     private var installToken = 0
     private lazy var synthesizer = AVSpeechSynthesizer()
+    private var spokenLanguages: [String: Bool] = [:]
     private let worker = OfflineWorkerBridge()
     private let installProcLock = OSAllocatedUnfairLock<Process?>(initialState: nil)
     private let historyURL: URL
@@ -591,6 +662,7 @@ public final class TranslatorEngine: ObservableObject {
         let workerSrc = Bundle.main.path(forResource: "offline_translate_worker", ofType: "py") ?? ""
         isInstallingOffline = true
         installError = nil
+        installProgress = nil
         installStageText = AppStrings.t("Подготовка локальной среды…", "Preparing local runtime…")
 
         installToken += 1
@@ -639,16 +711,24 @@ public final class TranslatorEngine: ObservableObject {
                     buffer.removeSubrange(0...nl)
                     let line = String(decoding: lineData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !line.isEmpty else { continue }
-                    if line.hasPrefix("STAGE:") {
+                    if let bytes = ModelDownloadProgress.parse(line) {
+                        await MainActor.run {
+                            let eng = TranslatorEngine.shared
+                            guard eng.installToken == token else { return }
+                            var progress = eng.installProgress ?? ModelDownloadProgress()
+                            progress.add(done: bytes.done, total: bytes.total, at: ProcessInfo.processInfo.systemUptime)
+                            eng.installProgress = progress
+                        }
+                    } else if line.hasPrefix("STAGE:") {
                         let stage = String(line.dropFirst(6))
                         let label: String
                         switch stage {
                         case "python":
-                            label = AppStrings.t("Загрузка Python 3.12…", "Downloading Python 3.12…")
+                            label = AppStrings.t("Шаг 1 из 3 · Загрузка Python 3.12…", "Step 1 of 3 · Downloading Python 3.12…")
                         case "runtime":
-                            label = AppStrings.t("Установка переводчика…", "Installing the translator…")
+                            label = AppStrings.t("Шаг 2 из 3 · Установка переводчика…", "Step 2 of 3 · Installing the translator…")
                         case "model":
-                            label = AppStrings.t("Загрузка языков (~2,2 ГБ)…", "Downloading languages (~2.2 GB)…")
+                            label = AppStrings.t("Шаг 3 из 3 · Загрузка языков…", "Step 3 of 3 · Downloading languages…")
                         case "done":
                             label = AppStrings.t("Готово!", "Ready!")
                         default:
@@ -656,7 +736,9 @@ public final class TranslatorEngine: ObservableObject {
                         }
                         await MainActor.run {
                             let eng = TranslatorEngine.shared
-                            if eng.installToken == token { eng.installStageText = label }
+                            guard eng.installToken == token else { return }
+                            eng.installStageText = label
+                            eng.installProgress = nil
                         }
                     } else {
                         lastErrorLine = line
@@ -675,6 +757,7 @@ public final class TranslatorEngine: ObservableObject {
                 guard eng.installToken == token else { return }
                 eng.isInstallingOffline = false
                 eng.installStageText = ""
+                eng.installProgress = nil
                 eng.refreshOfflineStatus()
                 if ok && eng.isOfflineInstalled {
                     eng.installError = nil
@@ -710,6 +793,7 @@ public final class TranslatorEngine: ObservableObject {
         if let proc { Self.terminateTree(proc) }
         if isInstallingOffline { isInstallingOffline = false }
         if !installStageText.isEmpty { installStageText = "" }
+        if installProgress != nil { installProgress = nil }
     }
 
     /// Translates arbitrary text offline without mutating the main Translator tab state (used by selection popup).
@@ -821,17 +905,18 @@ public final class TranslatorEngine: ObservableObject {
         isTranslating = false
     }
 
+    private var resolvedSourceLanguage: TranslationLanguage {
+        guard sourceLanguage == .auto else { return sourceLanguage }
+        if let det = detectedLanguageCode, let lang = TranslationLanguage.find(code: det), lang != .auto { return lang }
+        return targetLanguage.alternative()
+    }
+
+    /// False for a source language that the model cannot write in.
+    public var canSwapLanguages: Bool { TranslationLanguage.targets.contains(resolvedSourceLanguage) }
+
     public func swapLanguages() {
-        let resolvedSource: TranslationLanguage
-        if sourceLanguage == .auto {
-            if let det = detectedLanguageCode, let lang = TranslationLanguage.find(code: det), lang != .auto {
-                resolvedSource = lang
-            } else {
-                resolvedSource = targetLanguage.alternative()
-            }
-        } else {
-            resolvedSource = sourceLanguage
-        }
+        let resolvedSource = resolvedSourceLanguage
+        guard TranslationLanguage.targets.contains(resolvedSource) else { return }
         let prevTarget = TranslationLanguage.find(code: effectiveTargetCode) ?? targetLanguage
         let prevOutput = translatedText.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -869,6 +954,22 @@ public final class TranslatorEngine: ObservableObject {
         }
     }
 
+    /// macOS has no voice for some languages, such as Persian or Estonian.
+    public var canSpeakTranslation: Bool {
+        if let known = spokenLanguages[effectiveTargetCode] { return known }
+        let known = Self.voice(for: effectiveTargetCode) != nil
+        spokenLanguages[effectiveTargetCode] = known
+        return known
+    }
+
+    static func voice(for code: String) -> AVSpeechSynthesisVoice? {
+        func base(_ code: String) -> Substring { code.prefix { $0 != "-" } }
+        let tag = ["fr": "fr-FR", "no": "nb-NO"][code] ?? code
+        // For an unknown language macOS offers a voice of the same region, which reads nonsense.
+        guard let voice = AVSpeechSynthesisVoice(language: tag), base(voice.language) == base(tag) else { return nil }
+        return voice
+    }
+
     public func speakTranslation() {
         let trimmed = translatedText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -876,8 +977,9 @@ public final class TranslatorEngine: ObservableObject {
             synthesizer.stopSpeaking(at: .immediate)
             return
         }
+        guard let voice = Self.voice(for: effectiveTargetCode) else { return }
         let utterance = AVSpeechUtterance(string: trimmed)
-        utterance.voice = AVSpeechSynthesisVoice(language: effectiveTargetCode == "fr" ? "fr-FR" : effectiveTargetCode)
+        utterance.voice = voice
         synthesizer.speak(utterance)
     }
 
